@@ -3,11 +3,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import { useFocusEffect } from 'expo-router';
-import { get, onValue, push, ref, runTransaction, set, update } from 'firebase/database';
+import { get, onChildAdded, onValue, push, ref, runTransaction, set, update } from 'firebase/database';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Image,
   Linking,
   ScrollView,
   StyleSheet,
@@ -22,7 +23,10 @@ import TelemetryCharts from '../../components/home/TelemetryCharts';
 import BleDeviceModal from '../../components/home/BleDeviceModal';
 import DeviceLinkModal from '../../components/home/DeviceLinkModal';
 import useHelmetBle from '../../hooks/useHelmetBle';
+import { getEventDisplayName, isAlcoholEvent, isMpuImpactEvent, isSosEvent } from '../../utils/helmetEventUtils';
 
+const schoolLogo = require('../../picture/logo_iuh_dientu.png');
+const facultyLogo = require('../../picture/logo_fet.png');
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -87,6 +91,7 @@ export default function DashboardScreen() {
   const [isAddingDevice, setIsAddingDevice] = useState(false);
   const [isFirebaseConnected, setIsFirebaseConnected] = useState(false);
   const [telemetrySource, setTelemetrySource] = useState<TelemetrySource>('waiting');
+  const [telemetryUpdatedAt, setTelemetryUpdatedAt] = useState(0);
 
   const [helmetData, setHelmetData] = useState({
     status: { alcohol_raw: 0, alcohol_detected: false, accel_mag_g: 1, gyro_mag_dps: 0, fall_accident_alert: false, is_sos_pressed: false, is_locked: true },
@@ -100,6 +105,7 @@ export default function DashboardScreen() {
 
   const prevAlcoholRef = useRef<boolean>(false);
   const prevFallRef = useRef<boolean>(false);
+  const pendingTelemetryNotificationsRef = useRef<Array<{ kind: 'alcohol' | 'impact'; at: number }>>([]);
   const lastFirebaseUpdateRef = useRef(0);
   const previousSelectedDeviceIdRef = useRef<string | null>(null);
   const processTelemetryRef = useRef<(data: any, source: TelemetrySource, isLiveBleSample?: boolean) => void>(() => undefined);
@@ -142,14 +148,115 @@ export default function DashboardScreen() {
     setIsFirebaseConnected(snapshot.val() === true);
   }), []);
 
-  const triggerSystemNotification = async (title: string, body: string) => {
+  const triggerSystemNotification = useCallback(async (title: string, body: string) => {
     try {
       await Notifications.scheduleNotificationAsync({
-        content: { title, body, sound: true, priority: Notifications.AndroidNotificationPriority.MAX },
-        trigger: null,
+        content: {
+          title,
+          body,
+          sound: true,
+          priority: Notifications.AndroidNotificationPriority.MAX,
+        },
+        trigger: { channelId: 'smart_helmet_alerts' },
       });
     } catch (e) {}
+  }, []);
+
+  const rememberTelemetryNotification = (kind: 'alcohol' | 'impact') => {
+    const now = Date.now();
+    pendingTelemetryNotificationsRef.current = [
+      ...pendingTelemetryNotificationsRef.current.filter((pending) => now - pending.at < 15000),
+      { kind, at: now },
+    ].slice(-8);
   };
+
+  useEffect(() => {
+    let isMounted = true;
+    const unsubscribes: Array<() => void> = [];
+
+    const notifyForNewEvent = (value: unknown, deviceName: string) => {
+      if (!isMounted || value == null) return;
+      const event = typeof value === 'object'
+        ? value as Record<string, unknown>
+        : { event: value };
+
+      const eventKind = isAlcoholEvent(event)
+        ? 'alcohol'
+        : !isSosEvent(event) && isMpuImpactEvent(event)
+          ? 'impact'
+          : null;
+      if (isPrivateMode && eventKind === 'alcohol') return;
+
+      const now = Date.now();
+      const pendingIndex = eventKind
+        ? pendingTelemetryNotificationsRef.current.findIndex(
+            (pending) => pending.kind === eventKind && now - pending.at < 15000,
+          )
+        : -1;
+      if (pendingIndex >= 0) {
+        pendingTelemetryNotificationsRef.current.splice(pendingIndex, 1);
+        return;
+      }
+      pendingTelemetryNotificationsRef.current = pendingTelemetryNotificationsRef.current.filter(
+        (pending) => now - pending.at < 15000,
+      );
+
+      const eventName = getEventDisplayName(event) || 'Sự kiện mới';
+      const eventMessage = event.message ?? event.note;
+      const eventSensor = event.sensor;
+      const details = [
+        deviceName,
+        typeof eventMessage === 'string' ? eventMessage : null,
+        typeof eventSensor === 'string' ? `Cảm biến: ${eventSensor}` : null,
+      ].filter(Boolean).join(' • ');
+
+      void triggerSystemNotification(`Sự kiện mới: ${eventName}`, details);
+    };
+
+    devices.forEach((device) => {
+      const eventsRef = ref(realtimeDB, `Events/${device.id}`);
+      const existingEventIds = new Set<string>();
+      const pendingEvents: Array<{ id: string; value: unknown }> = [];
+      let isInitialSnapshotLoaded = false;
+
+      const unsubscribe = onChildAdded(eventsRef, (snapshot) => {
+        const id = snapshot.key;
+        if (!id) return;
+        const value = snapshot.val();
+        if (!isInitialSnapshotLoaded) {
+          pendingEvents.push({ id, value });
+        } else if (!existingEventIds.has(id)) {
+          existingEventIds.add(id);
+          notifyForNewEvent(value, device.name || device.id);
+        }
+      });
+      unsubscribes.push(unsubscribe);
+
+      void get(eventsRef).then((snapshot) => {
+        const existing = snapshot.val();
+        if (existing && typeof existing === 'object') {
+          Object.keys(existing).forEach((id) => existingEventIds.add(id));
+        }
+        isInitialSnapshotLoaded = true;
+        pendingEvents.forEach(({ id, value }) => {
+          if (!existingEventIds.has(id)) {
+            existingEventIds.add(id);
+            notifyForNewEvent(value, device.name || device.id);
+          }
+        });
+        pendingEvents.length = 0;
+      }).catch(() => {
+        // Avoid replaying old events if the baseline read fails; later child additions still notify.
+        isInitialSnapshotLoaded = true;
+        pendingEvents.length = 0;
+      });
+    });
+
+    return () => {
+      isMounted = false;
+      unsubscribes.forEach((unsubscribe) => unsubscribe());
+    };
+  }, [devices, triggerSystemNotification]);
 
   useFocusEffect(
     useCallback(() => {
@@ -167,7 +274,8 @@ export default function DashboardScreen() {
         const savedSettings = await AsyncStorage.getItem('appSettings');
         if (savedSettings && isMounted) {
           try {
-            setIsDark(JSON.parse(savedSettings).darkMode);
+            const parsedSettings = JSON.parse(savedSettings);
+            setIsDark(parsedSettings.darkMode === true);
           } catch (e) {}
         }
 
@@ -252,7 +360,8 @@ export default function DashboardScreen() {
 
       const helmetReportsNoWifi = data.wifi_connected === false || data.wifi_connected === 0;
       const helmetReportsNoFirebase = data.firebase_connected === false || data.firebase_connected === 0;
-      const cloudDataIsStale = helmetReportsNoWifi || helmetReportsNoFirebase ||
+      const helmetReportsNoInternet = data.internet === false || data.internet === 0;
+      const cloudDataIsStale = helmetReportsNoWifi || helmetReportsNoFirebase || helmetReportsNoInternet ||
         (timestamp > 0 && Date.now() - timestamp > FIREBASE_STALE_MS);
 
       if (cloudDataIsStale) {
@@ -281,10 +390,13 @@ export default function DashboardScreen() {
       'updated_at',
       'wifi_connected',
       'firebase_connected',
+      'internet',
       'source',
       'alcohol_detected',
+      'alcohol_valid',
       'accel_mag_g',
       'gyro_mag_dps',
+      'imu_valid',
       'is_falling',
       'fall',
       'is_sos_pressed',
@@ -312,17 +424,28 @@ export default function DashboardScreen() {
   // XỬ LÝ DỮ LIỆU TELEMETRY (CẬP NHẬT CHART 30 ĐIỂM)
   // =========================================================================
   const processTelemetryData = (data: any, source: TelemetrySource, isLiveBleSample = false) => {
-    const rawAlcoholValue = data.alcohol_raw ?? data.alcoholRaw;
-    const currentAlcoholRaw = rawAlcoholValue == null ? 0 : Number(rawAlcoholValue);
+    const rawSampleTimestamp = Number(data.last_update ?? data.updated_at ?? data.timestamp ?? Date.now());
+    const sampleUpdatedAt = rawSampleTimestamp > 0 && rawSampleTimestamp < 1_000_000_000_000
+      ? rawSampleTimestamp * 1000
+      : rawSampleTimestamp;
+    setTelemetryUpdatedAt(sampleUpdatedAt);
     const hasAlcoholRaw = !isPrivateMode;
-    const alcoholDetected = data.alcohol_detected === true || data.alcohol_detected === 1;
+    const rawAlcoholValue = hasAlcoholRaw ? data.alcohol_raw ?? data.alcoholRaw : undefined;
+    const currentAlcoholRaw = rawAlcoholValue == null ? 0 : Number(rawAlcoholValue);
+    const alcoholSampleValid = data.alcohol_valid !== false && data.alcohol_valid !== 0;
+    const alcoholDetected = alcoholSampleValid &&
+      (data.alcohol_detected === true || data.alcohol_detected === 1);
     const accelMagG = Number(data.accel_mag_g ?? data.accelMagG ?? 0);
     const gyroMagDps = Number(data.gyro_mag_dps ?? data.gyroMagDps ?? 0);
-    const isFall = data.is_falling === true || data.fall === 1;
+    const imuSampleValid = data.imu_valid !== false && data.imu_valid !== 0;
+    const isFall = imuSampleValid && (data.is_falling === true || data.fall === 1);
     const isSos = data.is_sos_pressed === true || data.sos === 1;
-    const isLocked = data.is_locked !== false && data.lock !== 0;
+    const rawLockState = data.is_locked ?? data.lock;
+    const isLocked = rawLockState == null
+      ? undefined
+      : rawLockState !== false && rawLockState !== 0;
 
-    setHelmetData({
+    setHelmetData((current) => ({
       status: {
         alcohol_raw: currentAlcoholRaw,
         alcohol_detected: alcoholDetected,
@@ -330,15 +453,15 @@ export default function DashboardScreen() {
         gyro_mag_dps: gyroMagDps,
         fall_accident_alert: isFall,
         is_sos_pressed: isSos,
-        is_locked: isLocked,
+        is_locked: isLocked ?? current.status.is_locked,
       },
       current_location: isPrivateMode
-        ? helmetData.current_location
+        ? current.current_location
         : {
             lat: Number(data.lat) || 10.8231,
             lng: Number(data.lng) || 106.6297,
           },
-    });
+    }));
     setAlcoholRawAvailable(hasAlcoholRaw);
     setTelemetrySource(source);
 
@@ -352,12 +475,25 @@ export default function DashboardScreen() {
     if (source === 'bluetooth' && isLiveBleSample && isOwner && selectedDevice && isFirebaseConnected) {
       const timestamp = Date.now();
       const relayData = {
-        ...(!isPrivateMode ? { alcohol_raw: currentAlcoholRaw } : {}),
-        alcohol_detected: alcoholDetected,
+        ...(!isPrivateMode
+          ? {
+              alcohol_raw: currentAlcoholRaw,
+              alcohol_detected: alcoholDetected,
+              ...(data.alcohol_valid !== undefined && data.alcohol_valid !== null
+                ? { alcohol_valid: data.alcohol_valid === true || data.alcohol_valid === 1 }
+                : {}),
+            }
+          : {}),
         accel_mag_g: accelMagG,
         gyro_mag_dps: gyroMagDps,
         is_falling: isFall,
         is_sos_pressed: isSos,
+        ...(data.imu_valid !== undefined && data.imu_valid !== null
+          ? { imu_valid: data.imu_valid === true || data.imu_valid === 1 }
+          : {}),
+        ...(data.internet !== undefined && data.internet !== null
+          ? { internet: data.internet === true || data.internet === 1 }
+          : {}),
         ...(!isPrivateMode
           ? {
               lat: Number(data.lat ?? 0),
@@ -366,15 +502,16 @@ export default function DashboardScreen() {
               satellites: Number(data.satellites ?? 0),
             }
           : {}),
-        helmet_connected: data.helmet_connected === true,
-        lock: isLocked,
-        is_locked: isLocked,
+        ...(data.helmet_connected !== undefined && data.helmet_connected !== null
+          ? { helmet_connected: data.helmet_connected === true }
+          : {}),
+        ...(isLocked !== undefined ? { lock: isLocked, is_locked: isLocked } : {}),
         source: 'ble_fallback',
         last_update: timestamp,
       };
       void update(ref(realtimeDB, `Devices/${selectedDevice.id}/telemetry`), relayData).catch(() => undefined);
 
-      if (alcoholDetected && !prevAlcoholRef.current) {
+      if (!isPrivateMode && alcoholDetected && !prevAlcoholRef.current) {
         void pushIncidentEvent(
           'Cảnh báo nồng độ cồn',
           'MQ-3',
@@ -384,7 +521,8 @@ export default function DashboardScreen() {
       }
     }
 
-    if (alcoholDetected && !prevAlcoholRef.current) {
+    if (!isPrivateMode && alcoholDetected && !prevAlcoholRef.current) {
+      rememberTelemetryNotification('alcohol');
       triggerSystemNotification('🚨 CẢNH BÁO NỒNG ĐỘ CỒN!', `Nồng độ cồn vượt mức! Xe đã bị khóa tự động.`);
       Alert.alert(
         '🚨 PHÁT HIỆN NỒNG ĐỘ CỒN',
@@ -396,15 +534,13 @@ export default function DashboardScreen() {
     prevAlcoholRef.current = alcoholDetected;
 
     if (isFall && !prevFallRef.current) {
+      rememberTelemetryNotification('impact');
       triggerSystemNotification('⚠️ BÁO ĐỘNG TAI NẠN!', 'Phát hiện mũ bảo hiểm bị va chạm mạnh!');
       Alert.alert('⚠ BÁO ĐỘNG TAI NẠN', 'Phát hiện nón bị va đập mạnh hoặc té ngã!');
       const isOwnerBleEvent =
         source === 'bluetooth' && isLiveBleSample && isOwner && selectedDevice && isFirebaseConnected;
       if (isPrivateMode && selectedDevice && isFirebaseConnected) {
         void readTelemetryLocationOnEvent(selectedDevice.id).then((location) => {
-          if (location) {
-            setHelmetData((current) => ({ ...current, current_location: location }));
-          }
           if (isOwnerBleEvent) {
             return pushIncidentEvent(
               'Phát hiện té ngã / va đập',
@@ -516,92 +652,14 @@ export default function DashboardScreen() {
     });
   };
 
-  const sendControlCommand = async (command: number, commandName: string) => {
-    if (!selectedDevice) return false;
-    if (!ble.connectedDevice) {
-      Alert.alert('Chưa kết nối Bluetooth', 'Hãy kết nối với Helmet Node ở biểu tượng Bluetooth trước.');
-      return false;
-    }
-
-    try {
-      await ble.sendCommand(command);
-      Alert.alert('Đã gửi lệnh', `Lệnh ${commandName} đã được gửi tới Helmet Node.`);
-      if (isFirebaseConnected) {
-        try {
-          await update(ref(realtimeDB, `Devices/${selectedDevice.id}/control`), {
-            lock: command === 0x00,
-            emergency_unlock: command === 0x02,
-            last_command: command,
-            last_command_at: Date.now(),
-          });
-        } catch {
-          // BLE control remains successful if the cloud is unreachable during fallback mode.
-        }
-      }
-      return true;
-    } catch {
-      Alert.alert('Lỗi Bluetooth', 'Không thể gửi lệnh tới Helmet Node. Hãy kết nối lại rồi thử lại.');
-      return false;
-    }
-  };
-
-  const handleLockCommand = () => {
-    if (!isOwner) {
-      Alert.alert('Từ chối quyền', 'Chỉ Chủ xe mới có quyền khóa xe.');
-      return;
-    }
-    Alert.alert('Khóa xe an toàn', `Ngắt động cơ xe ${selectedDevice?.name}?`, [
-      { text: 'Hủy', style: 'cancel' },
-      { text: 'Đồng ý', style: 'destructive', onPress: () => void sendControlCommand(0x00, 'khóa xe') },
-    ]);
-  };
-
-  const handleUnlockCommand = () => {
-    if (!isOwner) {
-      Alert.alert('Từ chối quyền', 'Chỉ Chủ xe mới có quyền mở khóa xe.');
-      return;
-    }
-    if (helmetData.status.alcohol_detected) {
-      Alert.alert('Từ chối khởi động', 'Phát hiện có cồn. Không thể mở khóa xe an toàn.');
-      return;
-    }
-    Alert.alert('Mở khóa xe', `Cho phép khởi động xe ${selectedDevice?.name}?`, [
-      { text: 'Hủy', style: 'cancel' },
-      { text: 'Đồng ý', onPress: () => void sendControlCommand(0x01, 'mở khóa an toàn') },
-    ]);
-  };
-
-  const handleEmergencyUnlock = () => {
-    if (!isOwner) {
-      Alert.alert('Từ chối quyền', 'Chỉ Chủ xe mới có quyền mở khóa khẩn cấp.');
-      return;
-    }
-    Alert.alert(
-      'Cảnh báo mở khẩn cấp',
-      'Lệnh này bỏ qua trạng thái an toàn của nón. Bạn xác nhận chịu trách nhiệm?',
-      [
-        { text: 'Hủy', style: 'cancel' },
-        {
-          text: 'Xác nhận mở',
-          style: 'destructive',
-          onPress: () => {
-            void (async () => {
-              const commandSent = await sendControlCommand(0x02, 'mở khẩn cấp');
-              if (!commandSent) return;
-              try {
-                await pushIncidentEvent('Kích hoạt mở xe khẩn cấp', 'BLE App', 'critical', {
-                  note: 'Bỏ qua tín hiệu nón',
-                });
-              } catch {
-                // Keep the local BLE fallback usable when Firebase is offline.
-              }
-            })();
-          },
-        },
-      ],
-    );
+  const showBleControlDevelopment = () => {
+    Alert.alert('Đang phát triển', 'Chức năng điều khiển xe qua Bluetooth đang được phát triển.');
   };
   const openGoogleMaps = () => {
+    if (isPrivateMode) {
+      Alert.alert('Chế độ riêng tư', 'Vị trí hiện tại tự động cập nhật đã tắt. Vị trí SOS/va đập có trong tab Bản đồ.');
+      return;
+    }
     if (helmetData.current_location.lat !== 0) {
       Linking.openURL(
         `https://www.google.com/maps/dir/?api=1&destination=${helmetData.current_location.lat},${helmetData.current_location.lng}`
@@ -616,6 +674,7 @@ export default function DashboardScreen() {
     card: isDark ? '#1E1E1E' : '#FFF',
     text: isDark ? '#FFF' : '#1A1A1A',
     subText: isDark ? '#AAA' : '#666',
+    border: isDark ? '#333333' : '#E0E0E0',
     chartBg: isDark ? '#1E1E1E' : '#FFF',
   };
 
@@ -675,6 +734,23 @@ export default function DashboardScreen() {
             )}
           </View>
 
+          <View style={styles.schoolLogoCard}>
+            <Image source={schoolLogo} style={styles.schoolLogoBanner} resizeMode="contain" />
+          </View>
+
+          <View style={[styles.creditsCard, { backgroundColor: theme.card, borderColor: isDark ? '#353535' : '#E2E6EA' }]}>
+            <View style={styles.creditsLogos}>
+              <Image source={facultyLogo} style={styles.facultyLogo} resizeMode="contain" />
+            </View>
+            <View style={[styles.creditsDivider, { backgroundColor: isDark ? '#555' : '#D5D9DE' }]} />
+            <View style={styles.creditsText}>
+              <Text style={[styles.creditsName, { color: theme.text }]}>Lê Hữu Thọ - 22661931</Text>
+              <Text style={[styles.creditsName, { color: theme.text }]}>Nguyễn Tiến Quân - 22656921</Text>
+              <Text style={styles.creditsClass}>Lớp: DHDTMT18ATT</Text>
+              <Text style={[styles.creditsAdvisor, { color: theme.subText }]}>GVHD: PGS.TS. Nguyễn Duy Anh Tuấn</Text>
+            </View>
+          </View>
+
           <View style={styles.roleBadgeContainer}>
             <View style={[styles.roleBadge, { backgroundColor: isOwner ? '#E8F5E9' : '#FFF3E0' }]}>
               <Ionicons name={isOwner ? 'key' : 'eye'} size={16} color={isOwner ? '#4CAF50' : '#FF9800'} />
@@ -726,6 +802,7 @@ export default function DashboardScreen() {
             alcoholHistory={alcoholRawHistory}
             accelHistory={accelHistory}
             gyroHistory={gyroHistory}
+            updatedAt={telemetryUpdatedAt}
             isDark={isDark}
             theme={theme}
           />
@@ -733,29 +810,34 @@ export default function DashboardScreen() {
           <View style={styles.actionBtnGrid}>
             <View style={styles.actionBtnRow}>
 
-              <TouchableOpacity style={[styles.actionBtn, { backgroundColor: !isOwner ? '#B0BEC5' : '#4CAF50', flex: 1 }]} onPress={handleUnlockCommand} activeOpacity={0.8}>
+              <TouchableOpacity style={[styles.actionBtn, { backgroundColor: !isOwner ? '#B0BEC5' : '#4CAF50', flex: 1 }]} onPress={showBleControlDevelopment} activeOpacity={0.8}>
                 <Ionicons name="lock-open" size={17} color="white" />
-                <Text style={styles.actionText}>MỞ KHÓA (0x01)</Text>
+                <Text style={styles.actionText}>MỞ KHÓA</Text>
               </TouchableOpacity>
 
 
-              <TouchableOpacity style={[styles.actionBtn, { backgroundColor: !isOwner ? '#B0BEC5' : '#607D8B', flex: 1 }]} onPress={handleLockCommand} activeOpacity={0.8}>
+              <TouchableOpacity style={[styles.actionBtn, { backgroundColor: !isOwner ? '#B0BEC5' : '#607D8B', flex: 1 }]} onPress={showBleControlDevelopment} activeOpacity={0.8}>
                 <Ionicons name="lock-closed" size={17} color="white" />
-                <Text style={styles.actionText}>KHÓA XE (0x00)</Text>
+                <Text style={styles.actionText}>KHÓA XE</Text>
               </TouchableOpacity>
 
             </View>
             <View style={styles.actionBtnRow}>
 
-              <TouchableOpacity style={[styles.actionBtn, { backgroundColor: '#FF9800', flex: 1 }]} onPress={openGoogleMaps} activeOpacity={0.8}>
+              <TouchableOpacity
+                style={[styles.actionBtn, { backgroundColor: isPrivateMode ? '#9E9E9E' : '#FF9800', flex: 1 }]}
+                onPress={openGoogleMaps}
+                activeOpacity={0.8}
+                disabled={isPrivateMode}
+              >
                 <Ionicons name="navigate" size={17} color="white" />
                 <Text style={styles.actionText}>VỊ TRÍ GPS</Text>
               </TouchableOpacity>
 
 
-              <TouchableOpacity style={[styles.actionBtn, { backgroundColor: !isOwner ? '#B0BEC5' : '#D32F2F', flex: 1 }]} onPress={handleEmergencyUnlock} activeOpacity={0.8}>
+              <TouchableOpacity style={[styles.actionBtn, { backgroundColor: !isOwner ? '#B0BEC5' : '#D32F2F', flex: 1 }]} onPress={showBleControlDevelopment} activeOpacity={0.8}>
                 <Ionicons name="warning-outline" size={17} color="white" />
-                <Text style={styles.actionText}>KHẨN CẤP (0x02)</Text>
+                <Text style={styles.actionText}>KHẨN CẤP</Text>
               </TouchableOpacity>
 
             </View>
@@ -790,6 +872,16 @@ const styles = StyleSheet.create({
   loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   scrollContainer: { padding: 16, paddingBottom: 40 },
   headerTitle: { fontSize: 22, fontWeight: '900', textAlign: 'center', marginBottom: 12 },
+  schoolLogoCard: { width: '100%', height: 56, paddingHorizontal: 8, marginBottom: 10, borderRadius: 12, backgroundColor: '#FFFFFF', justifyContent: 'center', alignItems: 'center', elevation: 2 },
+  schoolLogoBanner: { width: '100%', height: '100%' },
+  creditsCard: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 16, paddingVertical: 12, paddingHorizontal: 10, marginBottom: 10, elevation: 2 },
+  creditsLogos: { width: 94, alignItems: 'center', justifyContent: 'center' },
+  facultyLogo: { width: 82, height: 82 },
+  creditsDivider: { width: 1, alignSelf: 'stretch', marginHorizontal: 10 },
+  creditsText: { flex: 1, gap: 3 },
+  creditsName: { fontSize: 11.5, fontWeight: '600', lineHeight: 16 },
+  creditsClass: { alignSelf: 'flex-start', backgroundColor: '#EAF1FF', color: '#2457B2', fontSize: 11.5, fontWeight: '700', paddingHorizontal: 6, paddingVertical: 2 },
+  creditsAdvisor: { fontSize: 10.5, lineHeight: 14 },
   roleBadgeContainer: { alignItems: 'center', marginBottom: 15 },
   sourceBadge: { flexDirection: 'row', alignItems: 'center', alignSelf: 'center', gap: 6, marginTop: -7, marginBottom: 14 },
   sourceText: { fontSize: 12 },

@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   Linking,
   StyleSheet,
@@ -17,6 +18,13 @@ import type { HistoryEvent } from '../../types/history';
 export default function HistoryScreen() {
   const { logs, loading, isDark, currentHelmetId } = useHistoryLogs();
 
+  const openEventLocation = (latitude: number, longitude: number) => {
+    const mapUrl = `https://www.google.com/maps/search/?api=1&query=${latitude},${longitude}`;
+    Linking.openURL(mapUrl).catch(() => {
+      Alert.alert('Không mở được bản đồ', 'Hãy kiểm tra thiết bị đã cài trình duyệt hoặc Google Maps.');
+    });
+  };
+
   const theme = {
     bg: isDark ? '#121212' : '#F5F5F5',
     card: isDark ? '#1E1E1E' : '#FFFFFF',
@@ -24,14 +32,8 @@ export default function HistoryScreen() {
     subText: isDark ? '#AAAAAA' : '#666666',
   };
 
-  const openMap = (lat: any, lng: any) => {
-    if (lat === undefined || lat === null || lng === undefined || lng === null) return;
-    const url = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`;
-    Linking.openURL(url).catch(() => {});
-  };
-
   const renderItem = ({ item }: { item: HistoryEvent }) => (
-    <HistoryEventCard event={item} currentHelmetId={currentHelmetId} theme={theme} onOpenMap={openMap} />
+    <HistoryEventCard event={item} currentHelmetId={currentHelmetId} theme={theme} onOpenMap={openEventLocation} />
   );
 
   return (

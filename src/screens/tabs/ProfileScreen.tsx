@@ -40,6 +40,7 @@ export default function ProfileScreen() {
   const [isDark, setIsDark] = useState(false);
   const [inAppAlertEnabled, setInAppAlertEnabled] = useState(true);
   const [backgroundPushEnabled, setBackgroundPushEnabled] = useState(true);
+  const [autoCallOnFall, setAutoCallOnFall] = useState(false);
 
   const [devices, setDevices] = useState<HelmetDevice[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -76,6 +77,7 @@ export default function ProfileScreen() {
               setIsDark(parsed.darkMode === true);
               if (parsed.inAppAlert !== undefined) setInAppAlertEnabled(parsed.inAppAlert);
               if (parsed.backgroundPush !== undefined) setBackgroundPushEnabled(parsed.backgroundPush);
+              setAutoCallOnFall(parsed.autoCallOnFall === true);
             } catch (e) {}
           }
         } catch (error) {
@@ -116,6 +118,7 @@ export default function ProfileScreen() {
     darkMode?: boolean;
     inAppAlert?: boolean;
     backgroundPush?: boolean;
+    autoCallOnFall?: boolean;
   }) => {
     try {
       const saved = await AsyncStorage.getItem('appSettings');
@@ -138,6 +141,11 @@ export default function ProfileScreen() {
   const handleToggleBackgroundPush = (val: boolean) => {
     setBackgroundPushEnabled(val);
     saveAppSettings({ backgroundPush: val });
+  };
+
+  const handleToggleAutoCallOnFall = (val: boolean) => {
+    setAutoCallOnFall(val);
+    saveAppSettings({ autoCallOnFall: val });
   };
 
   const handlePickAvatar = async () => {
@@ -518,6 +526,34 @@ export default function ProfileScreen() {
 
             <View style={[styles.separator, { backgroundColor: theme.border }]} />
 
+            {/* AUTOMATIC CALL ON FALL */}
+            <View style={styles.settingRow}>
+              <View style={styles.settingLeft}>
+                <View style={[styles.iconBox, { backgroundColor: theme.iconBoxBg }]}>
+                  <Ionicons name="call-outline" size={22} color="#FF9500" />
+                </View>
+                <View style={styles.autoCallSettingCopy}>
+                  <Text style={[styles.settingLabel, { color: theme.text }]}>Gọi tự động khi té ngã</Text>
+                  <Text style={[styles.settingSub, { color: theme.subText }]}>Tùy chọn cuộc gọi khẩn cấp</Text>
+                </View>
+              </View>
+              <Switch
+                value={autoCallOnFall}
+                onValueChange={handleToggleAutoCallOnFall}
+                trackColor={{ false: '#D1D1D6', true: '#81B9FF' }}
+                thumbColor={autoCallOnFall ? '#007AFF' : '#F4F3F4'}
+                accessibilityLabel="Bật hoặc tắt gọi tự động khi té ngã"
+              />
+            </View>
+            {autoCallOnFall && (
+              <View style={styles.autoCallDevelopment}>
+                <Ionicons name="construct-outline" size={15} color="#A66A00" />
+                <Text style={styles.autoCallDevelopmentText}>Đang phát triển — hiện chưa thực hiện cuộc gọi tự động.</Text>
+              </View>
+            )}
+
+            <View style={[styles.separator, { backgroundColor: theme.border }]} />
+
             {/* ĐỔI MẬT KHẨU QUA GMAIL */}
             <TouchableOpacity style={styles.settingRow} onPress={handleChangePassword} activeOpacity={0.7}>
               <View style={styles.settingLeft}>
@@ -678,6 +714,9 @@ const styles = StyleSheet.create({
   settingRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   settingLeft: { flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1, paddingRight: 10 },
   iconBox: { width: 40, height: 40, borderRadius: 10, justifyContent: 'center', alignItems: 'center' },
+  autoCallSettingCopy: { flex: 1 },
+  autoCallDevelopment: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 52, paddingTop: 8 },
+  autoCallDevelopmentText: { flex: 1, color: '#8A5A00', fontSize: 12, lineHeight: 16 },
   settingLabel: { fontSize: 14, fontWeight: '700' },
   settingSub: { fontSize: 12, marginTop: 2 },
   separator: { height: 1, marginVertical: 12 },

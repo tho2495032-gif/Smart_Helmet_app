@@ -17,6 +17,7 @@ export function createLeafletMapHtml(
   longitude: number,
   helmetName: string,
   helmetId: string,
+  hasInitialLocation = true,
 ) {
   const safeName = escapeHtml(helmetName);
   const safeId = escapeHtml(helmetId);
@@ -37,16 +38,23 @@ export function createLeafletMapHtml(
   <div id="map"></div>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script>
-    var map = L.map('map', { zoomControl: true }).setView([${latitude}, ${longitude}], 16);
+    var hasLocation = ${hasInitialLocation ? 'true' : 'false'};
+    var initialLat = hasLocation ? ${latitude} : 10.8231;
+    var initialLng = hasLocation ? ${longitude} : 106.6297;
+    var map = L.map('map', { zoomControl: true }).setView([initialLat, initialLng], hasLocation ? 16 : 12);
     L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
       maxZoom: 19,
       minZoom: 2
     }).addTo(map);
 
-    var marker = L.marker([${latitude}, ${longitude}]).addTo(map);
-    marker.bindPopup("<b>${safeName}</b><br>ID: ${safeId}").openPopup();
+    var marker = hasLocation ? L.marker([initialLat, initialLng]).addTo(map) : null;
+    if (marker) marker.bindPopup("<b>${safeName}</b><br>ID: ${safeId}").openPopup();
 
     window.updateLocation = function(lat, lng) {
+      if (!marker) {
+        marker = L.marker([lat, lng]).addTo(map);
+        marker.bindPopup("<b>${safeName}</b><br>ID: ${safeId}").openPopup();
+      }
       marker.setLatLng([lat, lng]);
       map.panTo([lat, lng], { animate: true, duration: 0.8 });
     };

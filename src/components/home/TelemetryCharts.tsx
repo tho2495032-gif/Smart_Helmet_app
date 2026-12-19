@@ -4,8 +4,8 @@ import { LineChart } from 'react-native-chart-kit';
 
 const chartWidth = Dimensions.get('window').width - 60;
 const chartLabels = Array(30).fill('');
-chartLabels[0] = '-30s';
-chartLabels[chartLabels.length - 1] = 'Now';
+chartLabels[0] = '30 mẫu';
+chartLabels[chartLabels.length - 1] = 'Mới nhất';
 
 type Status = {
   alcohol_raw: number;
@@ -22,6 +22,7 @@ type Props = {
   alcoholHistory: number[];
   accelHistory: number[];
   gyroHistory: number[];
+  updatedAt: number;
   isDark: boolean;
   theme: { card: string; chartBg: string; text: string; subText: string };
 };
@@ -32,11 +33,24 @@ export default function TelemetryCharts({
   alcoholHistory,
   accelHistory,
   gyroHistory,
+  updatedAt,
   isDark,
   theme,
 }: Props) {
   const labelColor = (opacity = 1) =>
     isDark ? `rgba(200, 200, 200, ${opacity})` : `rgba(102, 102, 102, ${opacity})`;
+  const updatedAtText = updatedAt > 0
+    ? `Cập nhật: ${new Date(updatedAt).toLocaleTimeString('vi-VN')}`
+    : 'Chưa nhận dữ liệu';
+
+  const chartConfig = (color: (opacity?: number) => string, decimalPlaces: number) => ({
+    backgroundColor: theme.chartBg,
+    backgroundGradientFrom: theme.chartBg,
+    backgroundGradientTo: theme.chartBg,
+    decimalPlaces,
+    color,
+    labelColor,
+  });
 
   return (
     <>
@@ -64,56 +78,52 @@ export default function TelemetryCharts({
             width={chartWidth}
             height={150}
             withDots={false}
-            chartConfig={{
-              backgroundColor: theme.chartBg,
-              backgroundGradientFrom: theme.chartBg,
-              backgroundGradientTo: theme.chartBg,
-              decimalPlaces: 0,
-              color: (opacity = 1) => `rgba(255, 59, 48, ${opacity})`,
-              labelColor,
-            }}
+            chartConfig={chartConfig((opacity = 1) => `rgba(255, 59, 48, ${opacity})`, 0)}
             bezier
             style={styles.chart}
           />
         ) : (
-          <Text style={[styles.chartHint, { color: theme.subText }]}>
-            Giá trị raw đang được ẩn hoặc không có dữ liệu.
-          </Text>
+          <Text style={[styles.chartHint, { color: theme.subText }]}>Raw cồn được ẩn trong chế độ riêng tư.</Text>
         )}
         {alcoholRawAvailable && <Text style={[styles.chartHint, { color: theme.subText }]}>Raw ADC dùng để phân loại cồn.</Text>}
       </View>
 
       <View style={[styles.chartCard, { backgroundColor: theme.card }]}>
-        <View style={styles.titleRow}>
-          <Text style={[styles.chartTitle, { color: theme.text }]}>MPU6050 (Gia tốc & Gyro)</Text>
+        <View style={styles.metricHeaderRow}>
+          <View style={styles.metricHeading}>
+            <Text style={[styles.chartTitle, { color: theme.text }]}>MPU6050 - Gia tốc</Text>
+            <Text style={[styles.chartUpdated, { color: theme.subText }]}>{updatedAtText}</Text>
+          </View>
+          <Text style={styles.accelValue}>{status.accel_mag_g.toFixed(2)} g</Text>
         </View>
         <LineChart
-          data={{
-            labels: chartLabels,
-            legend: ['Gia tốc (g)', 'TĐQ (dps ÷ 10)'],
-            datasets: [
-              { data: accelHistory, color: (opacity = 1) => `rgba(0, 122, 255, ${opacity})`, strokeWidth: 2 },
-              { data: gyroHistory.map((value) => value / 10), color: (opacity = 1) => `rgba(156, 39, 176, ${opacity})`, strokeWidth: 2 },
-            ],
-          }}
+          data={{ labels: chartLabels, datasets: [{ data: accelHistory }] }}
           width={chartWidth}
-          height={170}
+          height={160}
           withDots={false}
-          chartConfig={{
-            backgroundColor: theme.chartBg,
-            backgroundGradientFrom: theme.chartBg,
-            backgroundGradientTo: theme.chartBg,
-            decimalPlaces: 1,
-            color: (opacity = 1) => `rgba(0, 0, 0, ${opacity})`,
-            labelColor,
-          }}
+          chartConfig={chartConfig((opacity = 1) => `rgba(0, 122, 255, ${opacity})`, 2)}
           bezier
           style={styles.chart}
         />
-        <View style={styles.metricsRow}>
-          <Text style={styles.accelValue}>{status.accel_mag_g.toFixed(2)} g</Text>
+      </View>
+
+      <View style={[styles.chartCard, { backgroundColor: theme.card }]}>
+        <View style={styles.metricHeaderRow}>
+          <View style={styles.metricHeading}>
+            <Text style={[styles.chartTitle, { color: theme.text }]}>MPU6050 - Tốc độ góc (Gyroscope)</Text>
+            <Text style={[styles.chartUpdated, { color: theme.subText }]}>{updatedAtText}</Text>
+          </View>
           <Text style={styles.gyroValue}>{status.gyro_mag_dps.toFixed(1)} dps</Text>
         </View>
+        <LineChart
+          data={{ labels: chartLabels, datasets: [{ data: gyroHistory }] }}
+          width={chartWidth}
+          height={160}
+          withDots={false}
+          chartConfig={chartConfig((opacity = 1) => `rgba(156, 39, 176, ${opacity})`, 1)}
+          bezier
+          style={styles.chart}
+        />
       </View>
 
       <View style={[styles.statusCard, { backgroundColor: theme.card, borderLeftColor: status.fall_accident_alert || status.is_sos_pressed ? '#FF3B30' : '#4CAF50' }]}>
@@ -129,13 +139,15 @@ export default function TelemetryCharts({
 const styles = StyleSheet.create({
   chartCard: { padding: 15, borderRadius: 15, marginBottom: 15, elevation: 3 },
   titleRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  chartTitle: { fontSize: 15, fontWeight: 'bold', marginBottom: 8 },
+  metricHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  metricHeading: { flex: 1 },
+  chartTitle: { fontSize: 15, fontWeight: 'bold', marginBottom: 4 },
+  chartUpdated: { fontSize: 11, marginBottom: 5 },
   currentAlcohol: { fontSize: 17, fontWeight: '900' },
-  chartHint: { fontSize: 11, marginTop: -2, marginBottom: 4 },
+  chartHint: { fontSize: 11, marginTop: 8, marginBottom: 4 },
   chart: { marginVertical: 8, borderRadius: 16, marginLeft: -10 },
-  metricsRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 4 },
-  accelValue: { color: '#007AFF', fontSize: 12, fontWeight: 'bold' },
-  gyroValue: { color: '#9C27B0', fontSize: 12, fontWeight: 'bold' },
+  accelValue: { color: '#007AFF', fontSize: 14, fontWeight: 'bold' },
+  gyroValue: { color: '#9C27B0', fontSize: 14, fontWeight: 'bold' },
   statusCard: { padding: 16, borderRadius: 14, marginBottom: 15, elevation: 3, borderLeftWidth: 5 },
   statusLabel: { fontSize: 13, marginBottom: 4 },
   statusValue: { fontSize: 17, fontWeight: 'bold' },

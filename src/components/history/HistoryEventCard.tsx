@@ -15,16 +15,14 @@ type Props = {
 export default function HistoryEventCard({ event, currentHelmetId, theme, onOpenMap }: Props) {
   const isDanger = event.severity === 'danger' || event.severity === 'critical';
   const accentColor = getEventColor(event.type, event.severity);
-  const eventDescription = `${event.sensor ?? ''} ${event.type ?? ''}`.toLowerCase();
-  const isMpuEvent = /mpu6050|imu_impact|fall_confirmed|té ngã|va đập|impact|fall/.test(eventDescription);
   const hasPrivateSafeMetric = event.impact_force || event.sensor || event.message;
-  const canShowLocation =
-    event.lat !== undefined &&
-    event.lng !== undefined &&
-    (!isPrivateMode || isMpuEvent);
+  const hasLocation = Number.isFinite(event.lat) && Number.isFinite(event.lng);
   const timestamp = event.timestamp
     ? new Date(event.timestamp).toLocaleString('vi-VN')
-    : 'Không có thời gian';
+    : 'Chưa có thời gian';
+  const locationCapturedAt = event.location_captured_at_ms
+    ? new Date(event.location_captured_at_ms).toLocaleString('vi-VN')
+    : null;
 
   return (
     <View style={[styles.card, { backgroundColor: theme.card, borderLeftColor: accentColor }]}>
@@ -47,8 +45,8 @@ export default function HistoryEventCard({ event, currentHelmetId, theme, onOpen
       {(isPrivateMode ? hasPrivateSafeMetric : event.impact_force || event.value || event.sensor || event.message) && (
         <View style={styles.metricRow}>
           {event.message && <Badge text={event.message} />}
-          {!isPrivateMode && event.value && <Badge text={`Nồng độ: ${event.value}`} />}
-          {event.impact_force && <Badge text={`Lực va đập: ${event.impact_force}`} />}
+          {!isPrivateMode && event.value != null && <Badge text={`Nồng độ: ${event.value}`} />}
+          {event.impact_force != null && <Badge text={`Lực va đập: ${event.impact_force}`} />}
           {event.sensor && <Badge text={`Cảm biến: ${event.sensor}`} sensor />}
         </View>
       )}
@@ -58,15 +56,30 @@ export default function HistoryEventCard({ event, currentHelmetId, theme, onOpen
         <Text style={[styles.timeText, { color: theme.subText }]}>{timestamp}</Text>
       </View>
 
-      {canShowLocation && (
-        <TouchableOpacity
-          style={styles.mapLinkBtn}
-          onPress={() => onOpenMap(event.lat!, event.lng!)}
-          activeOpacity={0.8}
-        >
-          <Ionicons name="map-outline" size={17} color="#007AFF" />
-          <Text style={styles.locationText}>Chỉ đường đến vị trí sự cố</Text>
-        </TouchableOpacity>
+      {hasLocation && (
+        <View style={styles.locationRow}>
+          <Ionicons name="location-outline" size={18} color="#1683F8" />
+          <View style={styles.locationTextContainer}>
+            <Text style={styles.locationLabel}>
+              {event.location_is_last_known ? 'Vị trí GPS gần nhất' : 'Tọa độ sự kiện'}
+            </Text>
+            <Text style={[styles.locationCoordinates, { color: theme.text }]}>
+              {event.lat!.toFixed(6)}, {event.lng!.toFixed(6)}
+            </Text>
+            {event.location_is_last_known && locationCapturedAt && (
+              <Text style={[styles.locationTime, { color: theme.subText }]}>Ghi nhận vị trí: {locationCapturedAt}</Text>
+            )}
+          </View>
+          <TouchableOpacity
+            style={styles.locationMapButton}
+            onPress={() => onOpenMap(event.lat!, event.lng!)}
+            accessibilityRole="button"
+            accessibilityLabel="Mở tọa độ sự kiện trên Google Maps"
+            activeOpacity={0.75}
+          >
+            <Ionicons name="map-outline" size={20} color="#1683F8" />
+          </TouchableOpacity>
+        </View>
       )}
     </View>
   );
@@ -96,7 +109,7 @@ const styles = StyleSheet.create({
   colorDot: { width: 10, height: 10, borderRadius: 5, marginRight: 8 },
   personName: { fontWeight: '700', fontSize: 14 },
   cardHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 10 },
-  statusText: { fontSize: 16, fontWeight: 'bold', marginLeft: 8 },
+  statusText: { flex: 1, fontSize: 16, fontWeight: 'bold', marginLeft: 8 },
   metricRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12, alignItems: 'center' },
   badgeDangerBox: { backgroundColor: '#FFEAEA', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8 },
   badgeDangerText: { color: '#D32F2F', fontSize: 13, fontWeight: '700' },
@@ -104,6 +117,10 @@ const styles = StyleSheet.create({
   badgeSensorText: { color: '#333333', fontSize: 13, fontWeight: '600' },
   timeRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 12 },
   timeText: { fontSize: 13, fontWeight: '500' },
-  mapLinkBtn: { flexDirection: 'row', alignItems: 'center', backgroundColor: 'rgba(0,122,255,0.1)', paddingVertical: 9, paddingHorizontal: 12, borderRadius: 8, alignSelf: 'flex-start' },
-  locationText: { fontSize: 13, color: '#007AFF', fontWeight: 'bold', marginLeft: 6 },
+  locationRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 7, paddingTop: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#707070' },
+  locationTextContainer: { flex: 1 },
+  locationLabel: { color: '#1683F8', fontSize: 12, fontWeight: '700' },
+  locationCoordinates: { fontSize: 14, fontWeight: '600', marginTop: 3 },
+  locationTime: { fontSize: 11, marginTop: 3 },
+  locationMapButton: { width: 36, height: 36, borderRadius: 10, backgroundColor: 'rgba(22, 131, 248, 0.12)', alignItems: 'center', justifyContent: 'center', marginTop: 1 },
 });

@@ -5,15 +5,24 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { WebView } from 'react-native-webview';
 import { realtimeDB } from '../config/firebaseConfig';
 import { isPrivateMode } from '../config/privacyConfig';
+import {
+  eventTimestampMs,
+  getEventLocation,
+  isMpuImpactEvent,
+  isSosEvent,
+  type EventLocation,
+} from '../utils/helmetEventUtils';
+
+type MapLocation = EventLocation & { timestamp: number };
 
 export function useExploreMap() {
   const [isDark, setIsDark] = useState(false);
   const [activeHelmetId, setActiveHelmetId] = useState<string | null>(null);
   const [activeHelmetName, setActiveHelmetName] = useState('Nón bảo hiểm');
-  const [location, setLocation] = useState(() =>
+  const [location, setLocation] = useState<MapLocation>(() =>
     isPrivateMode
-      ? { lat: 0, lng: 0, timestamp: 0 }
-      : { lat: 10.8231, lng: 106.6297, timestamp: 0 },
+      ? { lat: 0, lng: 0, timestamp: 0, isLastKnown: false }
+      : { lat: 10.8231, lng: 106.6297, timestamp: 0, isLastKnown: false },
   );
   const webViewRef = useRef<WebView>(null);
 
@@ -35,46 +44,57 @@ export function useExploreMap() {
 
   useEffect(() => {
     if (!activeHelmetId) return;
+    setLocation(isPrivateMode
+      ? { lat: 0, lng: 0, timestamp: 0, isLastKnown: false }
+      : { lat: 10.8231, lng: 106.6297, timestamp: 0, isLastKnown: false },
+    );
 
     const locationRef = isPrivateMode
       ? ref(realtimeDB, `Events/${activeHelmetId}`)
       : ref(realtimeDB, `Devices/${activeHelmetId}/telemetry`);
+
     const unsubscribe = onValue(locationRef, (snapshot) => {
       const data = snapshot.val();
-      if (!data || typeof data !== 'object') return;
-
-      let newLocation: { lat: number; lng: number; timestamp: number } | null = null;
-      if (isPrivateMode) {
-        const crashEvents = Object.values(data as Record<string, any>)
-          .filter((event) => {
-            if (!event || typeof event !== 'object') return false;
-            const description = `${event.sensor ?? ''} ${event.type ?? ''} ${event.event ?? ''} ${event.source_event ?? ''}`.toLowerCase();
-            return /mpu6050|imu_impact|fall_confirmed|té ngã|va đập|impact|fall/.test(description);
-          })
-          .sort((first, second) => Number(second.timestamp ?? 0) - Number(first.timestamp ?? 0));
-
-        const latestCrash = crashEvents.find((event) => {
-          const lat = Number(event.lat);
-          const lng = Number(event.lng);
-          return Number.isFinite(lat) && Number.isFinite(lng) &&
-            Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && !(lat === 0 && lng === 0);
-        });
-        if (latestCrash) {
-          newLocation = {
-            lat: Number(latestCrash.lat),
-            lng: Number(latestCrash.lng),
-            timestamp: Number(latestCrash.timestamp ?? Date.now()),
-          };
-        }
-      } else if (typeof data.lat === 'number' && typeof data.lng === 'number') {
-        newLocation = {
-          lat: data.lat,
-          lng: data.lng,
-          timestamp: data.last_update || Date.now(),
-        };
+      if (!data || typeof data !== 'object') {
+        if (isPrivateMode) setLocation({ lat: 0, lng: 0, timestamp: 0, isLastKnown: false });
+        return;
       }
 
-      if (!newLocation) return;
+      let newLocation: MapLocation | null = null;
+      if (isPrivateMode) {
+        const relevantEvents = Object.values(data as Record<string, Record<string, any>>)
+          .filter((event) => event && typeof event === 'object' && (isSosEvent(event) || isMpuImpactEvent(event)))
+          .map((event) => ({
+            coordinates: getEventLocation(event),
+            timestamp: eventTimestampMs(event),
+          }))
+          .filter((entry) => entry.coordinates !== null)
+          .sort((first, second) => second.timestamp - first.timestamp);
+
+        const latestEvent = relevantEvents[0];
+        if (latestEvent?.coordinates) {
+          newLocation = {
+            ...latestEvent.coordinates,
+            timestamp: latestEvent.timestamp || latestEvent.coordinates.capturedAtMs || Date.now(),
+          };
+        }
+      } else {
+        const coordinates = getEventLocation(data);
+        if (coordinates) {
+          const rawTimestamp = Number(data.last_update ?? data.updated_at ?? Date.now());
+          newLocation = {
+            ...coordinates,
+            timestamp: rawTimestamp > 0 && rawTimestamp < 1_000_000_000_000
+              ? rawTimestamp * 1000
+              : rawTimestamp,
+          };
+        }
+      }
+
+      if (!newLocation) {
+        if (isPrivateMode) setLocation({ lat: 0, lng: 0, timestamp: 0, isLastKnown: false });
+        return;
+      }
       setLocation(newLocation);
 
       webViewRef.current?.injectJavaScript(`

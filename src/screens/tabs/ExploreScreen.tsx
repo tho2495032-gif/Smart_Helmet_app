@@ -22,7 +22,7 @@ export default function ExploreScreen() {
       Alert.alert('Thông báo', 'Chưa có tọa độ GPS hợp lệ.');
       return;
     }
-    const url = `https://www.google.com/maps/dir/?api=1&destination=${location.lat},${location.lng}`;
+    const url = `https://www.google.com/maps/search/?api=1&query=${location.lat},${location.lng}`;
     Linking.openURL(url).catch(() => {
       Alert.alert('Lỗi', 'Không thể mở ứng dụng Google Maps.');
     });
@@ -53,7 +53,13 @@ export default function ExploreScreen() {
     );
   }
 
-  const mapHtml = createLeafletMapHtml(location.lat, location.lng, activeHelmetName, activeHelmetId);
+  const mapHtml = createLeafletMapHtml(
+    location.lat,
+    location.lng,
+    activeHelmetName,
+    activeHelmetId,
+    !isPrivateMode || location.timestamp > 0,
+  );
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.bg }]}>
@@ -84,7 +90,7 @@ export default function ExploreScreen() {
             <Text style={[styles.coordinateText, { color: theme.subText }]}>
               {isPrivateMode && location.timestamp === 0
                 ? 'Chưa có vị trí sự cố'
-                : `Tọa độ: ${location.lat.toFixed(6)}, ${location.lng.toFixed(6)}`}
+                : `${location.isLastKnown ? 'Vị trí GPS gần nhất' : 'Tọa độ sự kiện'}: ${location.lat.toFixed(6)}, ${location.lng.toFixed(6)}`}
             </Text>
           </View>
         </View>

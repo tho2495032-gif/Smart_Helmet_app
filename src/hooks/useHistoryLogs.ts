@@ -4,6 +4,13 @@ import { onValue, ref } from 'firebase/database';
 import { useCallback, useState } from 'react';
 import { realtimeDB } from '../config/firebaseConfig';
 import { isPrivateMode } from '../config/privacyConfig';
+import {
+  eventTimestampMs,
+  getEventLocation,
+  isAlcoholEvent,
+  isMpuImpactEvent,
+  isSosEvent,
+} from '../utils/helmetEventUtils';
 import type { HistoryEvent } from '../types/history';
 
 export function useHistoryLogs() {
@@ -23,7 +30,7 @@ export function useHistoryLogs() {
       AsyncStorage.getItem('appSettings').then((saved) => {
         if (saved) {
           try {
-            setIsDark(JSON.parse(saved).darkMode);
+            setIsDark(JSON.parse(saved).darkMode === true);
           } catch {}
         }
       });
@@ -38,27 +45,57 @@ export function useHistoryLogs() {
 
             Object.keys(data).forEach((helmetId) => {
               const helmetEvents = data[helmetId];
-              if (helmetEvents && typeof helmetEvents === 'object') {
-                Object.keys(helmetEvents).forEach((eventId) => {
-                  const event: HistoryEvent & Record<string, unknown> = {
-                    id: eventId,
-                    helmet_id: helmetId,
-                    ...helmetEvents[eventId],
-                  };
-                  if (isPrivateMode) {
-                    delete event.value;
-                    delete event.alcohol_raw;
-                    delete event.alcoholRaw;
-                    const description = `${event.sensor ?? ''} ${event.type ?? ''}`.toLowerCase();
-                    const isMpuEvent = /mpu6050|imu_impact|fall_confirmed|té ngã|va đập|impact|fall/.test(description);
-                    if (!isMpuEvent) {
-                      delete event.lat;
-                      delete event.lng;
-                    }
+              if (!helmetEvents || typeof helmetEvents !== 'object') return;
+
+              Object.keys(helmetEvents).forEach((eventId) => {
+                const rawEvent = helmetEvents[eventId];
+                if (!rawEvent || typeof rawEvent !== 'object') return;
+
+                const event: HistoryEvent & Record<string, any> = {
+                  id: eventId,
+                  helmet_id: helmetId,
+                  ...rawEvent,
+                };
+                event.type = event.type ?? event.event ?? event.event_name ?? event.name ?? event.source_event;
+                event.message = event.message ?? event.note;
+                event.timestamp = eventTimestampMs(event);
+
+                if (isPrivateMode) {
+                  if (isAlcoholEvent(event)) return;
+                  delete event.value;
+                  delete event.alcohol_raw;
+                  delete event.alcoholRaw;
+                  delete event.alcohol_level;
+                  delete event.alcohol_voltage;
+
+                  const locationAllowed = isSosEvent(event) || isMpuImpactEvent(event);
+                  const location = locationAllowed ? getEventLocation(event) : null;
+                  if (location) {
+                    event.lat = location.lat;
+                    event.lng = location.lng;
+                    event.location_is_last_known = location.isLastKnown;
+                    event.location_captured_at_ms = location.capturedAtMs;
+                  } else {
+                    delete event.lat;
+                    delete event.lng;
                   }
-                  events.push(event);
-                });
-              }
+                } else {
+                  const location = getEventLocation(event);
+                  if (location) {
+                    event.lat = location.lat;
+                    event.lng = location.lng;
+                    event.location_is_last_known = location.isLastKnown;
+                    event.location_captured_at_ms = location.capturedAtMs;
+                  } else {
+                    delete event.lat;
+                    delete event.lng;
+                  }
+                }
+
+                delete event.last_known_location;
+                delete event.gps;
+                events.push(event);
+              });
             });
 
             events.sort((first, second) => (second.timestamp || 0) - (first.timestamp || 0));
