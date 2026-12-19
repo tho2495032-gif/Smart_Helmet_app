@@ -13,6 +13,7 @@ const SUPPORTED_DEVICE_NAMES = new Set([
   'SMART_BIKE_S3',
   'SMART_HELMET_S3',
   'HELMET_S3',
+  'NODE_HELMET',
 ]);
 
 const bleManager = new BleManager();
@@ -115,7 +116,7 @@ export default function useHelmetBle(onTelemetry: (data: HelmetTelemetry) => voi
           return;
         }
 
-        if (!device?.name || !SUPPORTED_DEVICE_NAMES.has(device.name)) return;
+        if (!device?.name || !SUPPORTED_DEVICE_NAMES.has(device.name.trim().toUpperCase())) return;
         setScannedDevices((current) => (
           current.some((item) => item.id === device.id) ? current : [...current, device]
         ));

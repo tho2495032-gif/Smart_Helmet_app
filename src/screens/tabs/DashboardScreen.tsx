@@ -22,6 +22,7 @@ import { isPrivateMode } from '../../config/privacyConfig';
 import TelemetryCharts from '../../components/home/TelemetryCharts';
 import BleDeviceModal from '../../components/home/BleDeviceModal';
 import DeviceLinkModal from '../../components/home/DeviceLinkModal';
+import WifiProvisioningModal from '../../components/home/WifiProvisioningModal';
 import useHelmetBle from '../../hooks/useHelmetBle';
 import { getEventDisplayName, isAlcoholEvent, isMpuImpactEvent, isSosEvent } from '../../utils/helmetEventUtils';
 
@@ -88,6 +89,7 @@ export default function DashboardScreen() {
   const [selectedDevice, setSelectedDevice] = useState<UserDevice | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isLinkModalVisible, setIsLinkModalVisible] = useState(false);
+  const [isWifiProvisioningVisible, setIsWifiProvisioningVisible] = useState(false);
   const [isAddingDevice, setIsAddingDevice] = useState(false);
   const [isFirebaseConnected, setIsFirebaseConnected] = useState(false);
   const [telemetrySource, setTelemetrySource] = useState<TelemetrySource>('waiting');
@@ -706,31 +708,41 @@ export default function DashboardScreen() {
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
             <Text style={[styles.headerTitle, { color: theme.text, marginBottom: 0 }]}>HỆ THỐNG GIÁM SÁT</Text>
             {isOwner && (
-
-              <TouchableOpacity
-                onPress={() => {
-                  if (ble.connectedDevice) {
-                    Alert.alert('Bluetooth đang kết nối', `Đã kết nối ${ble.connectedDevice.name || 'Helmet Node'}.`, [
-                      { text: 'Đóng', style: 'cancel' },
-                      { text: 'Ngắt kết nối', style: 'destructive', onPress: () => void ble.disconnect() },
-                    ]);
-                  } else {
-                    void ble.startScan();
-                  }
-                }}
-                disabled={ble.isConnecting}
-              >
-                {ble.isConnecting ? (
-                  <ActivityIndicator size="small" color="#FF9800" />
-                ) : (
-                  <Ionicons
-                    name={ble.connectedDevice ? 'bluetooth' : 'bluetooth-outline'}
-                    size={26}
-                    color={ble.connectedDevice ? '#4CAF50' : '#AAA'}
-                  />
-                )}
-              </TouchableOpacity>
-
+              <View style={styles.headerTools}>
+                <TouchableOpacity
+                  onPress={() => setIsWifiProvisioningVisible(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Cấu hình Wi-Fi cho node_helmet"
+                  activeOpacity={0.75}
+                >
+                  <Ionicons name="wifi-outline" size={24} color="#1683F8" />
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => {
+                    if (ble.connectedDevice) {
+                      Alert.alert('Bluetooth đang kết nối', `Đã kết nối ${ble.connectedDevice.name || 'Helmet Node'}.`, [
+                        { text: 'Đóng', style: 'cancel' },
+                        { text: 'Ngắt kết nối', style: 'destructive', onPress: () => void ble.disconnect() },
+                      ]);
+                    } else {
+                      void ble.startScan();
+                    }
+                  }}
+                  disabled={ble.isConnecting}
+                  accessibilityRole="button"
+                  accessibilityLabel="Kết nối Bluetooth dự phòng"
+                >
+                  {ble.isConnecting ? (
+                    <ActivityIndicator size="small" color="#FF9800" />
+                  ) : (
+                    <Ionicons
+                      name={ble.connectedDevice ? 'bluetooth' : 'bluetooth-outline'}
+                      size={26}
+                      color={ble.connectedDevice ? '#4CAF50' : '#AAA'}
+                    />
+                  )}
+                </TouchableOpacity>
+              </View>
             )}
           </View>
 
@@ -852,6 +864,11 @@ export default function DashboardScreen() {
         onSave={handleAddNewDevice}
         onClose={() => setIsLinkModalVisible(false)}
       />
+      <WifiProvisioningModal
+        visible={isWifiProvisioningVisible}
+        theme={theme}
+        onClose={() => setIsWifiProvisioningVisible(false)}
+      />
       <BleDeviceModal
         visible={ble.isDeviceModalVisible}
         devices={ble.scannedDevices}
@@ -872,6 +889,7 @@ const styles = StyleSheet.create({
   loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   scrollContainer: { padding: 16, paddingBottom: 40 },
   headerTitle: { fontSize: 22, fontWeight: '900', textAlign: 'center', marginBottom: 12 },
+  headerTools: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   schoolLogoCard: { width: '100%', height: 56, paddingHorizontal: 8, marginBottom: 10, borderRadius: 12, backgroundColor: '#FFFFFF', justifyContent: 'center', alignItems: 'center', elevation: 2 },
   schoolLogoBanner: { width: '100%', height: '100%' },
   creditsCard: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 16, paddingVertical: 12, paddingHorizontal: 10, marginBottom: 10, elevation: 2 },

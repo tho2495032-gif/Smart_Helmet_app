@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@expo/vector-icons": "^15.0.3",
+    "@orbital-systems/react-native-esp-idf-provisioning": "^0.6.0",
     "@react-native-async-storage/async-storage": "2.2.0",
     "@react-navigation/bottom-tabs": "^7.15.11",
     "@react-navigation/elements": "^2.6.3",
