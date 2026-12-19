@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 const BLE_SERVICE_UUID = '0000FFE0-0000-1000-8000-00805F9B34FB';
 const BLE_COMMAND_UUID = '0000FFE1-0000-1000-8000-00805F9B34FB';
 const BLE_TELEMETRY_UUID = '0000FFE2-0000-1000-8000-00805F9B34FB';
+export const BLE_CMD_ENABLE_WIFI_PROVISIONING = 0xF0;
 
 // Keep the names used by the existing helmet and relay firmware.
 const SUPPORTED_DEVICE_NAMES = new Set([

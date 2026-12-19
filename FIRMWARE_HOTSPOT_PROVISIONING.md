@@ -18,7 +18,7 @@ Tài liệu này là hợp đồng giao tiếp giữa firmware `node_helmet` và
 | Transport cấu hình Wi-Fi | ESP-IDF `wifi_prov_scheme_ble` |
 | Bảo mật provisioning | `WIFI_PROV_SECURITY_2` |
 | Tên BLE provisioning | `node_helmet` (app tìm theo prefix này; giữ đúng chữ thường) |
-| BLE telemetry hiện có | Service `FFE0`, lệnh `FFE1`, telemetry `FFE2` |
+| BLE telemetry/điều khiển hiện có | Service `FFE0`, lệnh `FFE1`, telemetry `FFE2`; byte `0xF0` trên `FFE1` yêu cầu bật Wi-Fi provisioning |
 | Dữ liệu nhập lần đầu trên mỗi điện thoại | Username và mật khẩu xác thực Security 2 |
 | Dữ liệu nhập khi đổi Wi-Fi | SSID và mật khẩu Wi-Fi/Hotspot |
 | Nơi lưu Wi-Fi | NVS mặc định của ESP-IDF Wi-Fi driver |
@@ -34,7 +34,7 @@ Trong `app_main()` hoặc lớp khởi tạo mạng, firmware cần:
 2. Khởi tạo `esp_netif`, default event loop, Wi-Fi driver và station interface.
 3. Dùng Wi-Fi station mode và lưu cấu hình Wi-Fi vào flash/NVS (`WIFI_STORAGE_FLASH`). Không đặt SSID/password Hotspot cố định trong menuconfig.
 4. Đăng ký xử lý `WIFI_PROV_EVENT` và `IP_EVENT_STA_GOT_IP` trước khi bắt đầu kết nối/provisioning.
-5. Kiểm tra `wifi_prov_mgr_is_provisioned()` lúc boot. Nếu đã có cấu hình, thử kết nối STA; nếu chưa có thì vào chế độ provisioning ban đầu.
+5. Kiểm tra `wifi_prov_mgr_is_provisioned()` lúc boot. Nếu đã có cấu hình, gọi `esp_wifi_start()`/`esp_wifi_connect()` để dùng lại SSID/password từ NVS ngay. Nếu Hotspot cũ đang phát và thông tin còn đúng, node kết nối như trước; nếu Hotspot tắt/đổi thông tin, giữ credentials hiện tại và tiếp tục retry/cho phép app yêu cầu cấu hình lại. Không xóa Wi-Fi credentials chỉ vì một lần kết nối lỗi.
 
 `wifi_prov_mgr` nhận credentials qua BLE rồi giao cho API Wi-Fi ESP-IDF lưu trong NVS mặc định. Không cần tự ghi mật khẩu Hotspot vào một namespace NVS khác. [Tài liệu Wi-Fi Provisioning ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/v5.5/esp32/api-reference/provisioning/wifi_provisioning.html#check-the-provisioning-state)
 
@@ -77,20 +77,22 @@ ESP_ERROR_CHECK(wifi_prov_mgr_start_provisioning(
 
 Đoạn trên là khung tích hợp, không phải file firmware hoàn chỉnh: tên field/helper có thể phụ thuộc phiên bản ESP-IDF. Giữ cấu hình Security 2 và service name theo hợp đồng; lấy cách tạo salt/verifier từ example `wifi_prov_mgr` tương ứng phiên bản ESP-IDF của project.
 
-## 5. Bật lại provisioning khi đổi Hotspot
+## 5. Lệnh app bật provisioning khi đổi Hotspot
 
-Sau khi ESP32 nối Wi-Fi thành công, ESP-IDF mặc định tự dừng provisioning service. Vì vậy firmware cần có cơ chế bắt đầu lại service khi người dùng muốn đổi Hotspot.
+Không dùng nút vật lý. Khi người dùng nhấn icon Wi-Fi:
 
-Hai cách khả thi:
+1. Nếu app chưa có kết nối BLE dự phòng, app quét service `FFE0`; người dùng chọn `node_helmet` để kết nối.
+2. Khi BLE dự phòng đã kết nối, app ghi **một byte `0xF0`** vào characteristic `FFE1` (write with response).
+3. Firmware nhận `0xF0`, chuyển yêu cầu sang task xử lý mạng (không khởi tạo provisioning nặng ngay trong callback GATT), rồi bắt đầu `wifi_prov_mgr` với Security 2 và service name `node_helmet`.
+4. App chờ node bật service rồi tìm provisioning BLE; khi xác thực thành công, app quét SSID và gửi SSID/password mới.
 
-1. **Nút vật lý trên thiết bị:** giữ nút một khoảng thời gian để vào chế độ đổi Wi-Fi; sau đó mở màn hình Wi-Fi trong app và quét `node_helmet`.
-2. **Lệnh qua BLE telemetry hiện có:** app gửi yêu cầu qua service `FFE0/FFE1`, firmware nhận và bật provisioning. Phải thống nhất opcode/frame giữa hai bên trước khi dùng cách này; app hiện mới quét provisioning BLE, chưa gửi lệnh bật provisioning.
+`0xF0` được dành cho lệnh này theo app hiện tại; không gán cùng byte cho chức năng khác. Lệnh phải idempotent: nếu provisioning đang chạy thì trả trạng thái đang chạy, không khởi tạo manager lần hai. App đang chờ ngắn rồi quét provisioning.
 
-Chọn một cách và triển khai rõ ràng. Khi đã provisioned, `wifi_prov_mgr_start_provisioning()` có thể được gọi chủ động để bắt đầu thay credentials; việc này không yêu cầu xóa toàn bộ NVS. [Tài liệu bắt đầu dịch vụ provisioning](https://docs.espressif.com/projects/esp-idf/en/v5.5/esp32/api-reference/provisioning/wifi_provisioning.html#start-the-provisioning-service)
+Sau khi Wi-Fi đã provisioned, `wifi_prov_mgr_start_provisioning()` vẫn có thể được gọi chủ động để thay credentials; không cần xóa toàn bộ NVS. ESP-IDF mặc định dừng BLE provisioning sau khi thành công, nên lệnh `0xF0` phải mở lại service ở lần đổi tiếp theo. [Tài liệu bắt đầu dịch vụ provisioning](https://docs.espressif.com/projects/esp-idf/en/v5.5/esp32/api-reference/provisioning/wifi_provisioning.html#start-the-provisioning-service), [hành vi tự dừng](https://docs.espressif.com/projects/esp-idf/en/v5.5/esp32/api-reference/provisioning/wifi_provisioning.html#when-how-to-stop-the-provisioning-service)
 
 ## 6. Giữ BLE telemetry hoạt động
 
-Provisioning GATT service và telemetry `FFE0/FFE1/FFE2` phải cùng tồn tại theo thiết kế BLE của firmware. Khi provisioning kết thúc:
+Provisioning GATT service và BLE dự phòng `FFE0/FFE1/FFE2` phải cùng tồn tại theo thiết kế BLE của firmware. Để app gửi `0xF0` khi Wi-Fi đang hoạt động, firmware phải luôn để BLE command service có thể được tìm thấy/kết nối; có thể chỉ bật telemetry notification khi cần fallback, nhưng không tắt hẳn đường lệnh FFE1. Khi provisioning kết thúc:
 
 - Không gọi scheme handler `WIFI_PROV_SCHEME_BLE_EVENT_HANDLER_FREE_BTDM`; nó giải phóng tài nguyên Bluetooth.
 - Dùng handler do ứng dụng quản lý (`WIFI_PROV_EVENT_HANDLER_NONE`) và không deinitialize controller/GATT mà service telemetry đang dùng.
@@ -124,10 +126,10 @@ Khi sai SSID/password, ESP-IDF có thể giữ credentials lỗi và không nh�
 
 ## 9. Checklist kiểm thử firmware
 
-1. Xóa/khởi tạo trạng thái NVS thử nghiệm và boot lần đầu: app tìm thấy đúng thiết bị quảng bá tên bắt đầu bằng `node_helmet`.
+1. Xóa/khởi tạo trạng thái NVS thử nghiệm và boot lần đầu: BLE dự phòng FFE0 có thể kết nối; app gửi byte `0xF0` trên FFE1 và node bật provisioning tên `node_helmet`.
 2. Nhập đúng Username + mật khẩu Security 2: phiên BLE bảo mật kết nối thành công; app nhớ xác thực trên điện thoại đó.
 3. Chọn SSID Hotspot 2,4 GHz và nhập mật khẩu: ESP32 nhận credentials, kết nối, nhận IP, Firebase hoạt động; credentials còn sau khi reboot.
-4. Mở lại provisioning để đổi SSID/password: trên cùng điện thoại app không hỏi lại Username/mật khẩu Security 2.
+4. Nhấn lại icon Wi-Fi để đổi SSID/password: app gửi `0xF0`, node mở lại provisioning; trên cùng điện thoại app không hỏi lại Username/mật khẩu Security 2.
 5. Nhập sai Wi-Fi password: firmware báo lỗi; sau khi sửa, cho phép thử lại mà không xóa dữ liệu khác trong NVS.
 6. Trong và sau provisioning, kiểm tra service telemetry FFE0/FFE1/FFE2 vẫn dùng được, hoặc firmware khởi tạo lại service đó sau khi provisioning dừng.
 7. Reboot: firmware đọc credentials từ NVS, tự nối lại Wi-Fi/Firebase và không bật provisioning liên tục nếu không được yêu cầu.

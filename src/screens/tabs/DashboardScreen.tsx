@@ -23,7 +23,7 @@ import TelemetryCharts from '../../components/home/TelemetryCharts';
 import BleDeviceModal from '../../components/home/BleDeviceModal';
 import DeviceLinkModal from '../../components/home/DeviceLinkModal';
 import WifiProvisioningModal from '../../components/home/WifiProvisioningModal';
-import useHelmetBle from '../../hooks/useHelmetBle';
+import useHelmetBle, { BLE_CMD_ENABLE_WIFI_PROVISIONING } from '../../hooks/useHelmetBle';
 import { getEventDisplayName, isAlcoholEvent, isMpuImpactEvent, isSosEvent } from '../../utils/helmetEventUtils';
 
 const schoolLogo = require('../../picture/logo_iuh_dientu.png');
@@ -867,6 +867,9 @@ export default function DashboardScreen() {
       <WifiProvisioningModal
         visible={isWifiProvisioningVisible}
         theme={theme}
+        isFallbackBleConnected={!!ble.connectedDevice}
+        onConnectFallbackBle={() => void ble.startScan()}
+        onEnableProvisioning={() => ble.sendCommand(BLE_CMD_ENABLE_WIFI_PROVISIONING)}
         onClose={() => setIsWifiProvisioningVisible(false)}
       />
       <BleDeviceModal

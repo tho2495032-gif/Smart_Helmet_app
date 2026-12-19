@@ -36,6 +36,9 @@ type Theme = {
 type Props = {
   visible: boolean;
   theme: Theme;
+  isFallbackBleConnected: boolean;
+  onConnectFallbackBle: () => void;
+  onEnableProvisioning: () => Promise<void>;
   onClose: () => void;
 };
 
@@ -43,7 +46,14 @@ function errorText(error: unknown) {
   return error instanceof Error ? error.message : 'Không thể thực hiện cấu hình Wi-Fi.';
 }
 
-export default function WifiProvisioningModal({ visible, theme, onClose }: Props) {
+export default function WifiProvisioningModal({
+  visible,
+  theme,
+  isFallbackBleConnected,
+  onConnectFallbackBle,
+  onEnableProvisioning,
+  onClose,
+}: Props) {
   const deviceRef = useRef<ESPDevice | null>(null);
   const [devices, setDevices] = useState<ESPDevice[]>([]);
   const [connectedDevice, setConnectedDevice] = useState<ESPDevice | null>(null);
@@ -57,6 +67,7 @@ export default function WifiProvisioningModal({ visible, theme, onClose }: Props
   const [passwordVisible, setPasswordVisible] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
   const [isConnecting, setIsConnecting] = useState(false);
+  const [isStartingProvisioning, setIsStartingProvisioning] = useState(false);
   const [isScanningWifi, setIsScanningWifi] = useState(false);
   const [isProvisioning, setIsProvisioning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -140,13 +151,36 @@ export default function WifiProvisioningModal({ visible, theme, onClose }: Props
       setDevices(found);
       setStatus(found.length ? `Tìm thấy ${found.length} node.` : null);
       if (!found.length) {
-        setError('Chưa thấy node_helmet. Hãy bật chế độ provisioning BLE trên node rồi quét lại.');
+        setError('Chưa thấy node_helmet. Kiểm tra firmware đã nhận lệnh FFE1 0xF0 và bật provisioning BLE chưa.');
       }
     } catch (searchError) {
       setError(errorText(searchError));
       setStatus(null);
     } finally {
       setIsSearching(false);
+    }
+  };
+
+  const requestProvisioningAndSearch = async () => {
+    setError(null);
+    if (!isFallbackBleConnected) {
+      setStatus('Cần kết nối BLE dự phòng để gửi lệnh bật provisioning.');
+      onConnectFallbackBle();
+      return;
+    }
+
+    setIsStartingProvisioning(true);
+    setStatus('Đang gửi lệnh bật provisioning tới node…');
+    try {
+      await onEnableProvisioning();
+      setStatus('Đã gửi lệnh. Đang chờ node mở BLE provisioning…');
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      await searchForNode();
+    } catch (requestError) {
+      setError(errorText(requestError));
+      setStatus(null);
+    } finally {
+      setIsStartingProvisioning(false);
     }
   };
 
@@ -350,11 +384,13 @@ export default function WifiProvisioningModal({ visible, theme, onClose }: Props
                 ))}
                 <TouchableOpacity
                   style={styles.primaryButton}
-                  onPress={() => void searchForNode()}
-                  disabled={isSearching || isConnecting || isLoadingCredentials}
+                  onPress={() => void requestProvisioningAndSearch()}
+                  disabled={isSearching || isConnecting || isLoadingCredentials || isStartingProvisioning}
                 >
-                  {isSearching ? <ActivityIndicator color="#FFFFFF" /> : <Ionicons name="bluetooth" size={18} color="#FFFFFF" />}
-                  <Text style={styles.primaryButtonText}>{isSearching ? 'Đang quét…' : 'Tìm node_helmet'}</Text>
+                  {isSearching || isStartingProvisioning ? <ActivityIndicator color="#FFFFFF" /> : <Ionicons name="bluetooth" size={18} color="#FFFFFF" />}
+                  <Text style={styles.primaryButtonText}>
+                    {isStartingProvisioning ? 'Đang bật provisioning…' : isSearching ? 'Đang tìm node…' : isFallbackBleConnected ? 'Bật provisioning & tìm node' : 'Kết nối BLE dự phòng'}
+                  </Text>
                 </TouchableOpacity>
               </>
             ) : (
@@ -421,7 +457,7 @@ export default function WifiProvisioningModal({ visible, theme, onClose }: Props
 
             {status ? <Text style={[styles.statusText, { color: theme.subText }]}>{status}</Text> : null}
             {error ? <Text style={styles.errorText}>{error}</Text> : null}
-            <Text style={[styles.footerNote, { color: theme.subText }]}>App và firmware dùng Security 2 cố định. Mã xác thực chỉ nhập lần đầu trên mỗi điện thoại rồi lưu bằng SecureStore; xóa dữ liệu/gỡ app hoặc đổi điện thoại thì nhập lại. Firmware ESP-IDF lưu Wi-Fi vào NVS, quảng bá provisioning BLE tên node_helmet khi người dùng yêu cầu đổi mạng và giữ kênh BLE telemetry dự phòng riêng.</Text>
+            <Text style={[styles.footerNote, { color: theme.subText }]}>App và firmware dùng Security 2 cố định. Mã xác thực chỉ nhập lần đầu trên mỗi điện thoại rồi lưu bằng SecureStore. Để đổi mạng, app gửi lệnh FFE1 0xF0 qua BLE dự phòng rồi quét provisioning tên node_helmet. Firmware lưu Wi-Fi vào NVS và phải giữ kênh lệnh BLE hoạt động để nhận yêu cầu; telemetry vẫn dùng service riêng.</Text>
 
             <TouchableOpacity style={[styles.closeButton, { borderColor: theme.border }]} onPress={resetAndClose}>
               <Text style={[styles.closeButtonText, { color: theme.subText }]}>{status?.startsWith('Cấu hình thành công') ? 'Hoàn tất' : 'Đóng'}</Text>
