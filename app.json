@@ -1,4 +1,4 @@
-﻿{
+{
   "expo": {
     "name": "SmartHelmetApp",
     "slug": "SmartHelmetApp",
@@ -58,7 +58,8 @@
           "icon": "./assets/images/icon.png",
           "color": "#007AFF"
         }
-      ]
+      ],
+      "expo-secure-store"
     ],
     "experiments": {
       "typedRoutes": true,

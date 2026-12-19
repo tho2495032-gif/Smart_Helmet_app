@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import * as SecureStore from 'expo-secure-store';
 import {
   ESPDevice,
   ESPProvisionManager,
@@ -6,7 +7,7 @@ import {
   ESPTransport,
   type ESPWifiList,
 } from '@orbital-systems/react-native-esp-idf-provisioning';
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -22,6 +23,8 @@ import {
 } from 'react-native';
 
 const PROVISIONING_DEVICE_PREFIX = 'node_helmet';
+const PROVISIONING_CREDENTIALS_KEY = 'smarthelmet-node-helmet-security-v2';
+const PROVISIONING_SECURITY = ESPSecurity.secure2;
 
 type Theme = {
   card: string;
@@ -42,12 +45,13 @@ function errorText(error: unknown) {
 
 export default function WifiProvisioningModal({ visible, theme, onClose }: Props) {
   const deviceRef = useRef<ESPDevice | null>(null);
-  const [security, setSecurity] = useState<ESPSecurity>(ESPSecurity.secure2);
   const [devices, setDevices] = useState<ESPDevice[]>([]);
   const [connectedDevice, setConnectedDevice] = useState<ESPDevice | null>(null);
   const [wifiNetworks, setWifiNetworks] = useState<ESPWifiList[]>([]);
   const [username, setUsername] = useState('');
-  const [proofOfPossession, setProofOfPossession] = useState('');
+  const [securityPassword, setSecurityPassword] = useState('');
+  const [credentialsSaved, setCredentialsSaved] = useState(false);
+  const [isLoadingCredentials, setIsLoadingCredentials] = useState(false);
   const [ssid, setSsid] = useState('');
   const [password, setPassword] = useState('');
   const [passwordVisible, setPasswordVisible] = useState(false);
@@ -58,6 +62,37 @@ export default function WifiProvisioningModal({ visible, theme, onClose }: Props
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!visible) return undefined;
+    let cancelled = false;
+    setIsLoadingCredentials(true);
+    setError(null);
+    setCredentialsSaved(false);
+    setUsername('');
+    setSecurityPassword('');
+
+    void SecureStore.getItemAsync(PROVISIONING_CREDENTIALS_KEY)
+      .then((storedValue) => {
+        if (cancelled || !storedValue) return;
+        const saved = JSON.parse(storedValue) as { version?: number; username?: string; password?: string };
+        if (saved.version !== 2 || !saved.username || !saved.password) {
+          throw new Error('Dữ liệu xác thực đã lưu không hợp lệ. Hãy nhập lại mã của node.');
+        }
+        setUsername(saved.username);
+        setSecurityPassword(saved.password);
+        setCredentialsSaved(true);
+        setStatus('Đã nhớ xác thực Security 2 trên điện thoại này.');
+      })
+      .catch((loadError: unknown) => {
+        if (!cancelled) setError(errorText(loadError));
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingCredentials(false);
+      });
+
+    return () => { cancelled = true; };
+  }, [visible]);
+
   const resetAndClose = () => {
     ESPProvisionManager.stopESPDevicesSearch();
     deviceRef.current?.disconnect();
@@ -66,7 +101,8 @@ export default function WifiProvisioningModal({ visible, theme, onClose }: Props
     setConnectedDevice(null);
     setWifiNetworks([]);
     setUsername('');
-    setProofOfPossession('');
+    setSecurityPassword('');
+    setCredentialsSaved(false);
     setSsid('');
     setPassword('');
     setError(null);
@@ -99,7 +135,7 @@ export default function WifiProvisioningModal({ visible, theme, onClose }: Props
       const found = await ESPProvisionManager.searchESPDevices(
         PROVISIONING_DEVICE_PREFIX,
         ESPTransport.ble,
-        security,
+        PROVISIONING_SECURITY,
       );
       setDevices(found);
       setStatus(found.length ? `Tìm thấy ${found.length} node.` : null);
@@ -133,14 +169,10 @@ export default function WifiProvisioningModal({ visible, theme, onClose }: Props
   };
 
   const connectToNode = async (device: ESPDevice) => {
-    const pop = proofOfPossession.trim();
     const provisioningUsername = username.trim();
-    if (!pop) {
-      setError('Nhập mã xác thực provisioning (PoP) do firmware cung cấp trước khi kết nối.');
-      return;
-    }
-    if (security === ESPSecurity.secure2 && !provisioningUsername) {
-      setError('Security V2 yêu cầu nhập Username đã cấu hình trong firmware.');
+    const provisioningPassword = securityPassword;
+    if (!provisioningUsername || !provisioningPassword) {
+      setError('Nhập Username và mật khẩu xác thực Security 2 do firmware cung cấp.');
       return;
     }
 
@@ -148,7 +180,20 @@ export default function WifiProvisioningModal({ visible, theme, onClose }: Props
     setError(null);
     setStatus(`Đang kết nối bảo mật với ${device.name}…`);
     try {
-      await device.connect(pop, null, security === ESPSecurity.secure2 ? provisioningUsername : null);
+      // The library's proofOfPossession argument carries the Security 2 password.
+      await device.connect(provisioningPassword, null, provisioningUsername);
+      try {
+        await SecureStore.setItemAsync(
+          PROVISIONING_CREDENTIALS_KEY,
+          JSON.stringify({ version: 2, username: provisioningUsername, password: provisioningPassword }),
+          { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY },
+        );
+        setCredentialsSaved(true);
+        setStatus('Đã xác thực node và lưu mã an toàn trên điện thoại này. Lần sau chỉ cần chọn Wi-Fi.');
+      } catch {
+        setCredentialsSaved(false);
+        setStatus('Đã kết nối node nhưng chưa lưu được mã xác thực; lần sau có thể cần nhập lại.');
+      }
       deviceRef.current = device;
       setConnectedDevice(device);
       await scanWifiNetworks(device);
@@ -186,8 +231,6 @@ export default function WifiProvisioningModal({ visible, theme, onClose }: Props
       setConnectedDevice(null);
       setDevices([]);
       setWifiNetworks([]);
-      setUsername('');
-      setProofOfPossession('');
       setPassword('');
       setStatus('Cấu hình thành công. Firmware đã nhận thông tin Wi-Fi; provisioning BLE có thể tự dừng sau khi node kết nối mạng.');
     } catch (provisionError) {
@@ -195,6 +238,20 @@ export default function WifiProvisioningModal({ visible, theme, onClose }: Props
       setStatus(null);
     } finally {
       setIsProvisioning(false);
+    }
+  };
+
+  const forgetSavedCredentials = async () => {
+    if (connectedDevice || isConnecting || isProvisioning) return;
+    try {
+      await SecureStore.deleteItemAsync(PROVISIONING_CREDENTIALS_KEY);
+      setCredentialsSaved(false);
+      setUsername('');
+      setSecurityPassword('');
+      setError(null);
+      setStatus('Đã xóa mã xác thực đã lưu. Nhập lại mã nếu firmware thay đổi.');
+    } catch (deleteError) {
+      setError(errorText(deleteError));
     }
   };
 
@@ -212,7 +269,7 @@ export default function WifiProvisioningModal({ visible, theme, onClose }: Props
               </View>
               <View style={styles.titleCopy}>
                 <Text style={[styles.title, { color: theme.text }]}>Cấu hình Wi-Fi node_helmet</Text>
-                <Text style={[styles.subtitle, { color: theme.subText }]}>Provisioning BLE bảo mật • không lưu mật khẩu trong app</Text>
+                <Text style={[styles.subtitle, { color: theme.subText }]}>BLE Security 2 • nhớ xác thực trên điện thoại</Text>
               </View>
             </View>
             <TouchableOpacity onPress={resetAndClose} accessibilityLabel="Đóng cấu hình Wi-Fi">
@@ -225,56 +282,57 @@ export default function WifiProvisioningModal({ visible, theme, onClose }: Props
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.content}
           >
-            {security === ESPSecurity.secure2 ? (
+            {isLoadingCredentials ? (
+              <View style={styles.credentialsNotice}>
+                <ActivityIndicator size="small" color="#007AFF" />
+                <Text style={[styles.helper, { color: theme.subText, marginBottom: 0 }]}>Đang đọc mã xác thực đã lưu…</Text>
+              </View>
+            ) : credentialsSaved ? (
+              <View style={[styles.credentialsNotice, { borderColor: theme.border }]}>
+                <Ionicons name="lock-closed-outline" size={18} color="#2E9D57" />
+                <View style={styles.credentialsCopy}>
+                  <Text style={[styles.credentialsTitle, { color: theme.text }]}>Đã nhớ xác thực node trên điện thoại này</Text>
+                  <Text style={[styles.helper, { color: theme.subText, marginBottom: 0 }]}>Các lần đổi Wi-Fi sau không cần nhập lại.</Text>
+                  <TouchableOpacity
+                    style={styles.forgetButton}
+                    onPress={() => void forgetSavedCredentials()}
+                    disabled={!!connectedDevice || isConnecting || isProvisioning}
+                  >
+                    <Text style={styles.forgetButtonText}>Xóa mã đã nhớ</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            ) : (
               <>
-                <Text style={[styles.sectionLabel, { color: theme.subText }]}>USERNAME SECURITY V2</Text>
+                <Text style={[styles.sectionLabel, { color: theme.subText }]}>USERNAME SECURITY 2</Text>
                 <TextInput
                   value={username}
                   onChangeText={setUsername}
                   style={[styles.input, { color: theme.text, borderColor: theme.border }]}
-                  placeholder="Username do firmware cấu hình"
+                  placeholder="Username do firmware cung cấp"
                   placeholderTextColor={theme.subText}
                   autoCapitalize="none"
                   autoCorrect={false}
                   editable={!connectedDevice && !isConnecting && !isProvisioning}
                   returnKeyType="next"
                 />
+                <Text style={[styles.sectionLabel, { color: theme.subText }]}>MẬT KHẨU XÁC THỰC SECURITY 2</Text>
+                <TextInput
+                  value={securityPassword}
+                  onChangeText={setSecurityPassword}
+                  style={[styles.input, { color: theme.text, borderColor: theme.border }]}
+                  placeholder="Mật khẩu node do firmware cung cấp"
+                  placeholderTextColor={theme.subText}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  editable={!connectedDevice && !isConnecting && !isProvisioning}
+                  secureTextEntry
+                  returnKeyType="done"
+                />
+                <Text style={[styles.helper, { color: theme.subText }]}>Nhập một lần. App chỉ lưu sau khi xác thực node thành công; mã được giữ an toàn trên điện thoại này. Đây không phải mật khẩu Wi-Fi.</Text>
               </>
-            ) : null}
-            <Text style={[styles.sectionLabel, { color: theme.subText }]}>MÃ XÁC THỰC NODE (PoP)</Text>
-            <TextInput
-              value={proofOfPossession}
-              onChangeText={setProofOfPossession}
-              style={[styles.input, { color: theme.text, borderColor: theme.border }]}
-              placeholder="Nhập PoP từ firmware/nhãn node"
-              placeholderTextColor={theme.subText}
-              autoCapitalize="none"
-              autoCorrect={false}
-              editable={!connectedDevice && !isConnecting && !isProvisioning}
-              secureTextEntry
-              returnKeyType="done"
-            />
-
-            <View style={styles.securityRow}>
-              <Text style={[styles.securityLabel, { color: theme.subText }]}>Bảo mật ESP-IDF</Text>
-              <View style={[styles.securitySwitch, { borderColor: theme.border }]}>
-                <TouchableOpacity
-                  style={[styles.securityChoice, security === ESPSecurity.secure && styles.securityChoiceActive]}
-                  onPress={() => { setSecurity(ESPSecurity.secure); setDevices([]); }}
-                  disabled={!!connectedDevice || isSearching}
-                >
-                  <Text style={[styles.securityChoiceText, { color: security === ESPSecurity.secure ? '#FFFFFF' : theme.subText }]}>V1</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.securityChoice, security === ESPSecurity.secure2 && styles.securityChoiceActive]}
-                  onPress={() => { setSecurity(ESPSecurity.secure2); setDevices([]); }}
-                  disabled={!!connectedDevice || isSearching}
-                >
-                  <Text style={[styles.securityChoiceText, { color: security === ESPSecurity.secure2 ? '#FFFFFF' : theme.subText }]}>V2</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-            <Text style={[styles.helper, { color: theme.subText }]}>Chọn đúng phiên bản firmware: WIFI_PROV_SECURITY_1 chỉ cần PoP; WIFI_PROV_SECURITY_2 cần Username và PoP trùng cấu hình firmware. ESP32 cần mạng Wi-Fi 2,4 GHz.</Text>
+            )}
+            <Text style={[styles.helper, { color: theme.subText }]}>Giao thức thống nhất: ESP-IDF Security 2. ESP32 cần kết nối Wi-Fi 2,4 GHz.</Text>
 
             {!connectedDevice ? (
               <>
@@ -293,7 +351,7 @@ export default function WifiProvisioningModal({ visible, theme, onClose }: Props
                 <TouchableOpacity
                   style={styles.primaryButton}
                   onPress={() => void searchForNode()}
-                  disabled={isSearching || isConnecting}
+                  disabled={isSearching || isConnecting || isLoadingCredentials}
                 >
                   {isSearching ? <ActivityIndicator color="#FFFFFF" /> : <Ionicons name="bluetooth" size={18} color="#FFFFFF" />}
                   <Text style={styles.primaryButtonText}>{isSearching ? 'Đang quét…' : 'Tìm node_helmet'}</Text>
@@ -363,7 +421,7 @@ export default function WifiProvisioningModal({ visible, theme, onClose }: Props
 
             {status ? <Text style={[styles.statusText, { color: theme.subText }]}>{status}</Text> : null}
             {error ? <Text style={styles.errorText}>{error}</Text> : null}
-            <Text style={[styles.footerNote, { color: theme.subText }]}>Thông tin Wi-Fi được gửi qua phiên BLE đã mã hóa. Firmware ESP-IDF chịu trách nhiệm lưu credentials vào NVS và khởi động lại kết nối mạng. Node cần quảng bá provisioning service tên node_helmet; firmware cũng cần có cách mở lại service khi muốn đổi Wi-Fi. BLE telemetry dự phòng là service riêng do firmware quản lý.</Text>
+            <Text style={[styles.footerNote, { color: theme.subText }]}>App và firmware dùng Security 2 cố định. Mã xác thực chỉ nhập lần đầu trên mỗi điện thoại rồi lưu bằng SecureStore; xóa dữ liệu/gỡ app hoặc đổi điện thoại thì nhập lại. Firmware ESP-IDF lưu Wi-Fi vào NVS, quảng bá provisioning BLE tên node_helmet khi người dùng yêu cầu đổi mạng và giữ kênh BLE telemetry dự phòng riêng.</Text>
 
             <TouchableOpacity style={[styles.closeButton, { borderColor: theme.border }]} onPress={resetAndClose}>
               <Text style={[styles.closeButtonText, { color: theme.subText }]}>{status?.startsWith('Cấu hình thành công') ? 'Hoàn tất' : 'Đóng'}</Text>
@@ -387,13 +445,12 @@ const styles = StyleSheet.create({
   content: { paddingTop: 18, paddingBottom: 14 },
   sectionLabel: { fontSize: 11, fontWeight: '800', letterSpacing: 0.6, marginBottom: 7 },
   input: { borderWidth: 1, borderRadius: 11, paddingHorizontal: 12, paddingVertical: 11, fontSize: 14, marginBottom: 8 },
-  securityRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 2 },
-  securityLabel: { fontSize: 12, fontWeight: '600' },
-  securitySwitch: { flexDirection: 'row', borderWidth: 1, borderRadius: 8, padding: 2 },
-  securityChoice: { minWidth: 40, alignItems: 'center', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 6 },
-  securityChoiceActive: { backgroundColor: '#007AFF' },
-  securityChoiceText: { fontSize: 11, fontWeight: '800' },
   helper: { fontSize: 11, lineHeight: 16, marginTop: 6, marginBottom: 12 },
+  credentialsNotice: { flexDirection: 'row', alignItems: 'flex-start', gap: 9, borderWidth: 1, borderRadius: 10, padding: 10, marginBottom: 10 },
+  credentialsCopy: { flex: 1 },
+  credentialsTitle: { fontSize: 12, fontWeight: '700' },
+  forgetButton: { alignSelf: 'flex-start', marginTop: 8 },
+  forgetButtonText: { color: '#D32F2F', fontSize: 11, fontWeight: '700' },
   primaryButton: { minHeight: 46, borderRadius: 11, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: '#007AFF', marginTop: 8 },
   primaryButtonText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
   disabledButton: { opacity: 0.65 },
