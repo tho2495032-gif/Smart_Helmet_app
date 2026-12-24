@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import React from 'react';
+import React, { useMemo, useRef } from 'react';
 import {
   Alert,
   Linking,
@@ -15,7 +15,26 @@ import { isPrivateMode } from '../../config/privacyConfig';
 import { WebView } from 'react-native-webview';
 
 export default function ExploreScreen() {
-  const { isDark, activeHelmetId, activeHelmetName, location, webViewRef } = useExploreMap();
+  const { isDark, activeHelmetId, activeHelmetName, location, webViewRef, syncMapLocation } = useExploreMap();
+  const initialMapLocationRef = useRef(location);
+  const lastHtmlKeyRef = useRef<string | null>(null);
+  const htmlKey = activeHelmetId ? `${activeHelmetId}::${activeHelmetName}` : null;
+  if (htmlKey !== lastHtmlKeyRef.current) {
+    initialMapLocationRef.current = location;
+    lastHtmlKeyRef.current = htmlKey;
+  }
+
+  const mapHtml = useMemo(() => {
+    if (!activeHelmetId) return '';
+    const initial = initialMapLocationRef.current;
+    return createLeafletMapHtml(
+      initial.lat,
+      initial.lng,
+      activeHelmetName,
+      activeHelmetId,
+      !isPrivateMode || initial.timestamp > 0,
+    );
+  }, [activeHelmetId, activeHelmetName]);
 
   const handleOpenGoogleMaps = () => {
     if (location.lat === 0 && location.lng === 0) {
@@ -53,14 +72,6 @@ export default function ExploreScreen() {
     );
   }
 
-  const mapHtml = createLeafletMapHtml(
-    location.lat,
-    location.lng,
-    activeHelmetName,
-    activeHelmetId,
-    !isPrivateMode || location.timestamp > 0,
-  );
-
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.bg }]}>
       <Text style={[styles.headerTitle, { color: theme.text }]}>
@@ -69,9 +80,11 @@ export default function ExploreScreen() {
 
       <View style={[styles.mapContainer, { borderColor: theme.border, backgroundColor: theme.card }]}>
         <WebView
+          key={activeHelmetId}
           ref={webViewRef}
           originWhitelist={['*']}
           source={{ html: mapHtml }}
+          onLoadEnd={syncMapLocation}
           style={styles.webview}
           javaScriptEnabled={true}
           domStorageEnabled={true}

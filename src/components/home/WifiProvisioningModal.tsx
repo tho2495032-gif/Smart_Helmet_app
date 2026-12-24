@@ -1,5 +1,4 @@
 import { Ionicons } from '@expo/vector-icons';
-import * as SecureStore from 'expo-secure-store';
 import {
   ESPDevice,
   ESPProvisionManager,
@@ -7,6 +6,7 @@ import {
   ESPTransport,
   type ESPWifiList,
 } from '@orbital-systems/react-native-esp-idf-provisioning';
+import * as SecureStore from 'expo-secure-store';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,

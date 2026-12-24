@@ -24,7 +24,7 @@ import BleDeviceModal from '../../components/home/BleDeviceModal';
 import DeviceLinkModal from '../../components/home/DeviceLinkModal';
 import WifiProvisioningModal from '../../components/home/WifiProvisioningModal';
 import useHelmetBle, { BLE_CMD_ENABLE_WIFI_PROVISIONING } from '../../hooks/useHelmetBle';
-import { getEventDisplayName, isAlcoholEvent, isMpuImpactEvent, isSosEvent } from '../../utils/helmetEventUtils';
+import { getEventDisplayName, isAlcoholEvent, isCancelledEvent, isMpuImpactEvent, isSosEvent } from '../../utils/helmetEventUtils';
 
 const schoolLogo = require('../../picture/logo_iuh_dientu.png');
 const facultyLogo = require('../../picture/logo_fet.png');
@@ -184,7 +184,7 @@ export default function DashboardScreen() {
 
       const eventKind = isAlcoholEvent(event)
         ? 'alcohol'
-        : !isSosEvent(event) && isMpuImpactEvent(event)
+        : !isSosEvent(event) && !isCancelledEvent(event) && isMpuImpactEvent(event)
           ? 'impact'
           : null;
       if (isPrivateMode && eventKind === 'alcohol') return;

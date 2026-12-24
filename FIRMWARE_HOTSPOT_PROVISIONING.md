@@ -1,4 +1,4 @@
-# Hướng dẫn firmware ESP32: cấu hình Hotspot điện thoại bằng app
+# cấu hình Hotspot điện thoại bằng app
 
 Tài liệu này là hợp đồng giao tiếp giữa firmware `node_helmet` và app SmartHelmetApp. Hiện workspace chỉ có mã app; firmware ESP-IDF cần được viết theo quy ước bên dưới.
 

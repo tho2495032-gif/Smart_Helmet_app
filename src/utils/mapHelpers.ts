@@ -54,9 +54,23 @@ export function createLeafletMapHtml(
       if (!marker) {
         marker = L.marker([lat, lng]).addTo(map);
         marker.bindPopup("<b>${safeName}</b><br>ID: ${safeId}").openPopup();
+        map.setView([lat, lng], 16);
+        return;
       }
       marker.setLatLng([lat, lng]);
-      map.panTo([lat, lng], { animate: true, duration: 0.8 });
+      if (map.getZoom() < 15) {
+        map.setView([lat, lng], 16);
+      } else {
+        map.panTo([lat, lng], { animate: true, duration: 0.8 });
+      }
+    };
+
+    window.clearLocation = function() {
+      if (marker) {
+        map.removeLayer(marker);
+        marker = null;
+      }
+      map.setView([10.8231, 106.6297], 12);
     };
   </script>
 </body>
